@@ -517,6 +517,37 @@ function cleanInspectionReply(value) {
   return result;
 }
 
+function extractRepairTableRowsFromText(text) {
+  const normalized = normalizeText(text);
+  const lines = normalized.split("\n").map(line => line.trim()).filter(Boolean);
+  const startRe = /^\s*\d+\s+(?=(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA\d+|TC\d{1,4}(?!\d)|TSC|Sewoo|SBarco|Cino\s*A678))/i;
+  const starts = [];
+  lines.forEach((line, index) => { if (startRe.test(line)) starts.push(index); });
+  if (!starts.length) return [];
+
+  return starts.map((start, index) => {
+    const nextStart = index + 1 < starts.length ? starts[index + 1] : -1;
+    const repairEnd = lines.findIndex((line, i) => i > start && /客戶維修單號/.test(line));
+    const end = nextStart >= 0 ? nextStart : repairEnd;
+    const block = lines.slice(start, end >= 0 ? end : lines.length).join(" ");
+    const first = block.match(/^\s*\d+\s+(.+)$/);
+    if (!first) return null;
+    const body = first[1];
+    const modelMatch = body.match(/^(.*?)(?=\s+\d{1,2}\/\d{1,2}\b|\s+UT[A-Z0-9]{6,}\b|\s+[A-Z0-9]{9,}\b)/i);
+    const modelRaw = (modelMatch?.[1] || body.split(/\s+/)[0]).trim();
+    const serial = block.match(/\b(UT[A-Z0-9]{6,}|UTA[A-Z0-9]{6,}|TC\d{8,}|[A-Z0-9]{9,})\b/i)?.[1] || "";
+    const inspectionMatch = block.match(/(?:^|\s)(\d{6,})\s*[-－–—]\s*(.+)$/);
+    const inspection = inspectionMatch ? `${inspectionMatch[1]}-${inspectionMatch[2]}` : "";
+    let problem = "";
+    if (modelMatch) {
+      const afterModel = body.slice(modelMatch[0].length).trim();
+      const dateMatch = afterModel.match(/(\d{1,2}\/\d{1,2}\s+.*?)(?=\s+\d{6,}\s*[-－–—]|$)/);
+      problem = dateMatch?.[1] || "";
+    }
+    return { model: normalizeRepairModel(modelRaw), serial, problem, inspection, sr: inspectionMatch?.[1] || "" };
+  }).filter(row => row && row.model && row.serial && row.inspection);
+}
+
 function parseQuotation(text, layoutPages = null) {
   const normalized = normalizeText(text);
   const fields = emptyFields();
@@ -534,6 +565,9 @@ function parseQuotation(text, layoutPages = null) {
     }).filter(Boolean);
   })();
   const layoutRepairRows = extractRepairTableByColumns(layoutPages);
+  const textRepairRows = extractRepairTableRowsFromText(normalized);
+  // 座標分欄若漏列，使用文字列備援補齊多筆維修紀錄。
+  const repairRows = textRepairRows.length > layoutRepairRows.length ? textRepairRows : layoutRepairRows;
 
   // 1. 門市名稱
   fields.contact = mapContactToWarehouse(firstMatch(normalized, [
@@ -546,21 +580,21 @@ function parseQuotation(text, layoutPages = null) {
     /SR\s*單號\s*[:：]?\s*([0-9/、,，\s]+)/i,
     /SR單號\s*[:：]?\s*([A-Z0-9\-_/、,，\s]+)/i
   ]);
-  if (layoutRepairRows.length > 1) {
+  if (repairRows.length > 1) {
     // 多設備報價單：以各設備檢測欄中的括號 SR 為優先來源，
     // 避免頁首 SR 欄只列出前三筆，或座標切欄時漏掉末筆開頭數字。
-    const rowSrs = layoutRepairRows.map(r => r.sr).filter(Boolean);
+    const rowSrs = repairRows.map(r => r.sr).filter(Boolean);
     const parenthesizedSrs = [...normalized.matchAll(/\((\d{6,})\)/g)].map(m => m[1]);
     const headerSrsMatch = normalized.match(/SR\s*單\s*號\s*[:：]?\s*([0-9/、,，\s]+)/i);
     const headerSrs = headerSrsMatch
       ? [...headerSrsMatch[1].matchAll(/\d{6,}/g)].map(m => m[0])
       : [];
-    const candidates = parenthesizedSrs.length >= layoutRepairRows.length
+    const candidates = parenthesizedSrs.length >= repairRows.length
       ? parenthesizedSrs
-      : rowSrs.length >= layoutRepairRows.length
+      : rowSrs.length >= repairRows.length
         ? rowSrs
         : [...headerSrs, ...rowSrs];
-    const orderedSrs = [...new Set(candidates)].slice(0, layoutRepairRows.length);
+    const orderedSrs = [...new Set(candidates)].slice(0, repairRows.length);
     if (orderedSrs.length) fields.srNumber = orderedSrs.join("\n");
   }
 
@@ -841,38 +875,38 @@ function parseQuotation(text, layoutPages = null) {
 
   // 座標判讀優先：同一份報價單有多台設備時，逐列保留 SR／序號／故障／檢測，
   // 同時把 PDF 因欄寬造成的換行合併，不再讓換行被誤認成另一筆資料。
-  if (layoutRepairRows.length) {
-    const cases = repairNumbers.slice(0, layoutRepairRows.length);
+  if (repairRows.length) {
+    const cases = repairNumbers.slice(0, repairRows.length);
     const modelFallback = customerRepairModel
       ? getSheetModel(customerRepairModel[1])
       : (fields.model || firstMatch(normalized, [
           /客戶維修單號\s*[:：]?\s*(MS\d+|PA\d+(?:槍把)?|TC\d+|SBarco(?:\(含裁刀\))?|RP-?\d+|ZD\d+|DA\d+|TSC\s+ALPHA-40L)/i
         ]));
-    fields.model = layoutRepairRows.map((r, index) => {
+    fields.model = repairRows.map((r, index) => {
       const rowModel = normalizeRepairModel(r.model);
       const hasKnownModel = /(?:Cino\s*A678|MS\d+|PA\d+|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA\d+|TSC|SBarco|Sewoo)/i.test(rowModel);
       const alignedModel = repairModelCandidates[index] || modelFallback;
       return getSheetModel(hasKnownModel ? rowModel : alignedModel);
     }).join("\n");
-    fields.serial = layoutRepairRows.map(r => r.serial).join("\n");
-    fields.problem = layoutRepairRows.map(r => cleanIssueText(r.problem, r.serial)).join("\n");
-    fields.inspection = layoutRepairRows.map(r => cleanIssueText(r.inspection, r.serial)).join("\n");
+    fields.serial = repairRows.map(r => r.serial).join("\n");
+    fields.problem = repairRows.map(r => cleanIssueText(r.problem, r.serial)).join("\n");
+    fields.inspection = repairRows.map(r => cleanIssueText(r.inspection, r.serial)).join("\n");
     if (cases.length) fields.caseNumber = cases.join("\n");
-    const rowSrs = layoutRepairRows.map(r => r.sr).filter(Boolean);
+    const rowSrs = repairRows.map(r => r.sr).filter(Boolean);
     const headerSrsMatch = normalized.match(/SR\s*單\s*號\s*[:：]?\s*([0-9/、,，\s]+)/i);
     const headerSrs = headerSrsMatch
       ? [...headerSrsMatch[1].matchAll(/\d{6,}/g)].map(m => m[0])
       : [];
-    const orderedSrs = rowSrs.length >= layoutRepairRows.length
-      ? rowSrs.slice(0, layoutRepairRows.length)
-      : headerSrs.length >= layoutRepairRows.length
-        ? headerSrs.slice(0, layoutRepairRows.length)
-        : [...rowSrs, ...headerSrs].filter((v, i, a) => a.indexOf(v) === i).slice(0, layoutRepairRows.length);
+    const orderedSrs = rowSrs.length >= repairRows.length
+      ? rowSrs.slice(0, repairRows.length)
+      : headerSrs.length >= repairRows.length
+        ? headerSrs.slice(0, repairRows.length)
+        : [...rowSrs, ...headerSrs].filter((v, i, a) => a.indexOf(v) === i).slice(0, repairRows.length);
     if (orderedSrs.length) fields.srNumber = orderedSrs.join("\n");
 
     // 客戶維修單號可能在同一行以斜線分隔，仍依設備數量拆列。
-    if (repairNumbers.length >= layoutRepairRows.length) {
-      fields.caseNumber = repairNumbers.slice(0, layoutRepairRows.length).join("\n");
+    if (repairNumbers.length >= repairRows.length) {
+      fields.caseNumber = repairNumbers.slice(0, repairRows.length).join("\n");
     }
   }
 
@@ -920,7 +954,7 @@ function parseQuotation(text, layoutPages = null) {
   }
 
   // 最終以「客戶維修單號」中的明確機型為優先，避免 TC224460048 等設備序號被誤判為 TC 型號。
-  if (customerRepairModel && layoutRepairRows.length <= 1) {
+  if (customerRepairModel && repairRows.length <= 1) {
     fields.model = getSheetModel(customerRepairModel[1]);
   }
 
@@ -1591,7 +1625,9 @@ function renderFileList() {
   });
 }
 
-function clearAll() {
+function clearTransientData({ updateUi = false, silent = false } = {}) {
+  // PDF 與判讀內容只存在頁面記憶體；離開頁面時釋放參照並終止 PDF.js 文件工作。
+  const doc = state.pdfDoc;
   state.files = [];
   state.batchResults = [];
   state.currentIndex = 0;
@@ -1601,32 +1637,47 @@ function clearAll() {
   state.rawText = "";
   state.ocrUsed = false;
   state.initialValues = emptyFields();
-
-  $("pdfInput").value = "";
-  $("toolbar").classList.add("hidden");
-  $("workspace").classList.add("hidden");
-  $("batchCard").classList.add("hidden");
-  $("resultFields").innerHTML = "";
-  $("quotationFileName").textContent = "—";
-  $("googleSheetPreview").textContent = "—";
-  $("rawText").textContent = "";
-  $("confidenceBadge").textContent = "待判讀";
-  $("fileList").innerHTML = "";
+  if (doc && typeof doc.destroy === "function") {
+    try { const pending = doc.destroy(); pending?.catch?.(() => {}); } catch (_) {}
+  }
+  if (!updateUi) return;
+  if ($("pdfInput")) $("pdfInput").value = "";
+  $("toolbar")?.classList.add("hidden");
+  $("workspace")?.classList.add("hidden");
+  $("batchCard")?.classList.add("hidden");
+  if ($("resultFields")) $("resultFields").innerHTML = "";
+  if ($("quotationFileName")) $("quotationFileName").textContent = "—";
+  if ($("googleSheetPreview")) $("googleSheetPreview").textContent = "—";
+  if ($("rawText")) $("rawText").textContent = "";
+  if ($("confidenceBadge")) $("confidenceBadge").textContent = "待判讀";
+  if ($("fileList")) $("fileList").innerHTML = "";
   if ($("fileListCount")) $("fileListCount").textContent = "(0 張)";
   if ($("fileListSummary")) $("fileListSummary").textContent = "等待判讀";
   if ($("exportCsvBtn")) $("exportCsvBtn").disabled = true;
   if ($("batchResults")) $("batchResults").innerHTML = "";
   if ($("batchSummary")) $("batchSummary").textContent = "";
-  $("viewerEmpty").classList.remove("hidden");
-  $("pageLabel").textContent = "第 1 / 1 頁";
-  $("pdfCanvas").getContext("2d").clearRect(
-    0, 0,
-    $("pdfCanvas").width,
-    $("pdfCanvas").height
-  );
-  setStatus("尚未載入");
-  showToast("已清除");
+  $("viewerEmpty")?.classList.remove("hidden");
+  if ($("pageLabel")) $("pageLabel").textContent = "第 1 / 1 頁";
+  const canvas = $("pdfCanvas");
+  if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+  if ($("statusPill")) setStatus("尚未載入");
+  if (!silent) showToast("已清除");
 }
+
+function clearAll() {
+  clearTransientData({ updateUi: true });
+}
+
+// 關閉頁面或重新整理時，盡可能清掉記憶體中的 PDF、判讀結果及原始文字。
+// 不使用 beforeunload 對話框；資料不寫入 localStorage/sessionStorage。
+window.addEventListener("pagehide", () => {
+  clearTransientData({ updateUi: true, silent: true });
+});
+
+// 若頁面進入 BFCache，返回時也不恢復離開前的暫存資料。
+window.addEventListener("pageshow", event => {
+  if (event.persisted) clearTransientData({ updateUi: true, silent: true });
+});
 
 $("fileListToggle").addEventListener("click", () => {
   const list = $("fileList");
