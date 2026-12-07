@@ -471,9 +471,14 @@ function extractRepairTableByColumns(layoutPages) {
       const serial = serialMatch ? serialMatch[1] : "";
       if (!model || !serial) continue;
 
-      const rowSr = inspectionText.match(/\((\d{6,})\)/)?.[1] || "";
+      // 精聯報價單常將「SR單號-檢測回覆」直接放在檢測說明欄，
+      // 必須把前綴 SR 拆到獨立欄位，避免複製／CSV 時混入廠商回覆。
+      const srPrefix = inspectionText.match(/(?:^|\s)(\d{6,})\s*[-－–—]/);
+      const rowSr = inspectionText.match(/\((\d{6,})\)/)?.[1] || srPrefix?.[1] || "";
       const inspection = inspectionText
         .replace(/\(\d{6,}\)/g, "")
+        .replace(/^\s*\d{6,}\s*[-－–—]\s*/, "")
+        .replace(/(?:^|\s)\d{6,}\s*[-－–—]\s*/, " ")
         .replace(/[\u3400-\u4dbf\u4e00-\u9fff]\s+(?=[\u3400-\u4dbf\u4e00-\u9fff])/g, "$&")
         .replace(/\s+/g, " ")
         .trim();
@@ -567,7 +572,14 @@ function parseQuotation(text, layoutPages = null) {
   const layoutRepairRows = extractRepairTableByColumns(layoutPages);
   const textRepairRows = extractRepairTableRowsFromText(normalized);
   // 座標分欄若漏列，使用文字列備援補齊多筆維修紀錄。
-  const repairRows = textRepairRows.length > layoutRepairRows.length ? textRepairRows : layoutRepairRows;
+  // 若文字列結果能逐筆取得 SR 單號，優先採用文字列結果：
+  // 座標分欄在部分 PDF 會將「SR-回覆」串成同一格，導致欄位內容跨列合併。
+  const textRowsWithSr = textRepairRows.filter(row => row.sr && row.inspection).length;
+  const layoutRowsWithSr = layoutRepairRows.filter(row => row.sr && row.inspection).length;
+  const repairRows = textRepairRows.length > layoutRepairRows.length ||
+    (textRowsWithSr > 0 && textRowsWithSr >= layoutRowsWithSr && textRowsWithSr === textRepairRows.length)
+      ? textRepairRows
+      : layoutRepairRows;
 
   // 1. 門市名稱
   fields.contact = mapContactToWarehouse(firstMatch(normalized, [
