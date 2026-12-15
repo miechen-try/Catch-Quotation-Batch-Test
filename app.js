@@ -773,6 +773,39 @@ function parseQuotation(text, layoutPages = null) {
     if (serialMatch) fields.serial = serialMatch[1];
   }
 
+  // 特例備援：部分 Cino A678 報價單的表格資料以獨立文字列輸出，
+  // 且檢測說明可能在「2」後換行成「.底蓋」，不能依賴同一行的 1. 標記切分。
+  if (!issueBlock) {
+    const headerIndex = lines.findIndex((line, i) => {
+      if (!/機器品號/.test(line)) return false;
+      const nearbyHeaders = lines.slice(i, i + 6).join(" ");
+      return /序號/.test(nearbyHeaders) && /故障現象/.test(nearbyHeaders) && /檢測說明/.test(nearbyHeaders);
+    });
+    if (headerIndex >= 0) {
+      const repairIndex = lines.findIndex((line, i) =>
+        i > headerIndex && /客戶維修單號/.test(line)
+      );
+      const end = repairIndex >= 0 ? repairIndex : lines.length;
+      const section = lines.slice(headerIndex + 1, end);
+      const serialPos = section.findIndex(line => /^C\d{7,}$/i.test(line.trim()));
+      const problemPos = section.findIndex(line => /^\d{1,2}\/\d{1,2}\s+/.test(line));
+      if (serialPos >= 0 && problemPos > serialPos) {
+        const inspectionStart = problemPos + 1;
+        const inspectionLines = section.slice(inspectionStart)
+          .filter(line => line && !/^客戶維修單號/.test(line));
+        const problemText = cleanIssueText(section[problemPos], section[serialPos]);
+        let inspectionText = inspectionLines.join(" ")
+          .replace(/\s+/g, " ")
+          .replace(/(\d)\s*\n?\s*\./g, "$1.");
+        if (problemText && inspectionText) {
+          fields.serial = fields.serial || section[serialPos].trim();
+          fields.problem = problemText;
+          fields.inspection = cleanInspectionReply(inspectionText);
+        }
+      }
+    }
+  }
+
   // 5. 故障原因 + 廠商檢測回覆
   // 先處理最可靠的「1.」分隔；沒有編號時，再依常見檢測語句切分。
   if (issueBlock) {
