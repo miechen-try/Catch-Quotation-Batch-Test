@@ -379,7 +379,7 @@ function normalizeRepairModel(raw) {
   const value = String(raw || "").replace(/\s+/g, " ").trim();
   // ZD230 的機器品號可能是 ZD23042-307G00EZ，型號仍應統一為 ZD230。
   if (/\bZD\s*230/i.test(value)) return "ZD230";
-  const m = value.match(/(Cino\s*A678\s*\(RS232\)|MS\d+|PA\d+(?:槍把)?|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA\d+|SBarco(?:\(含裁刀\))?|Sewoo|TSC\s+ALPHA-40L)/i);
+  const m = value.match(/(Cino\s*A678\s*\(RS232\)|MS\d+|PA\d+(?:槍把)?|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA210(?!\d)|SBarco(?:\(含裁刀\))?|Sewoo|TSC\s+ALPHA-40L)/i);
   return m ? m[1] : value;
 }
 
@@ -443,7 +443,7 @@ function extractRepairTableByColumns(layoutPages) {
       const machineTexts = ordered.filter(x => x.x < b1).map(x => x.str).join("").trim();
       const machineCellText = machineTexts.trim();
       const looksLikeSerialOnly = /^(?:UT[A-Z0-9]{7,}|UTA[A-Z0-9]{6,}|TC\d{8,}|\d{12,}|[A-Z0-9]{9,})$/i.test(machineCellText);
-      const looksLikeMachine = !looksLikeSerialOnly && /(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA\d+|TC\d+|TSC|SBarco|Sewoo|Cino\s*A678|^[A-Z0-9][A-Z0-9_-]{7,})/i.test(machineCellText);
+      const looksLikeMachine = !looksLikeSerialOnly && /(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TC\d+|TSC|SBarco|Sewoo|Cino\s*A678|^[A-Z0-9][A-Z0-9_-]{7,})/i.test(machineCellText);
 
       if (looksLikeMachine) {
         if (current) rowGroups.push(current);
@@ -525,7 +525,7 @@ function cleanInspectionReply(value) {
 function extractRepairTableRowsFromText(text) {
   const normalized = normalizeText(text);
   const lines = normalized.split("\n").map(line => line.trim()).filter(Boolean);
-  const startRe = /^\s*\d+\s+(?=(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA\d+|TC\d{1,4}(?!\d)|TSC|Sewoo|SBarco|Cino\s*A678))/i;
+  const startRe = /^\s*\d+\s+(?=(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TC\d{1,4}(?!\d)|TSC|Sewoo|SBarco|Cino\s*A678))/i;
   const starts = [];
   lines.forEach((line, index) => { if (startRe.test(line)) starts.push(index); });
   if (!starts.length) return [];
@@ -635,7 +635,7 @@ function parseQuotation(text, layoutPages = null) {
   // 客戶維修單號中的型號優先於設備序號；例如 TC200-RR...，
   // 表格下一行的 TC224320044 是設備序號，不能誤判成 TC224320044 型號。
   const customerRepairModel = normalized.match(
-    /客戶維修單號\s*[:：]?\s*(TC\d+)\s*-\s*RR[A-Z0-9-]+/i
+    /客戶維修單號\s*[:：]?\s*(TC\d+|DA210)\s*-\s*RR[A-Z0-9-]+/i
   );
   if (customerRepairModel) fields.model = getSheetModel(customerRepairModel[1]);
 
@@ -669,7 +669,7 @@ function parseQuotation(text, layoutPages = null) {
       // 若機器品號單獨一行，下一行就是序號，再下一行才是故障內容。
       const firstToken = line.split(/\s+/)[0];
       const looksLikeMachineCode =
-        /^(?:PA\d+|MS\d+|RP-?\d+|ZD\d+|DA\d+|TSC|Sewoo|SBarco|[A-Z0-9]+(?:-[A-Z0-9]+){2,})/i.test(firstToken);
+        /^(?:PA\d+|MS\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TSC|Sewoo|SBarco|[A-Z0-9]+(?:-[A-Z0-9]+){2,})/i.test(firstToken);
 
       if (!looksLikeMachineCode) continue;
 
@@ -925,11 +925,11 @@ function parseQuotation(text, layoutPages = null) {
     const modelFallback = customerRepairModel
       ? getSheetModel(customerRepairModel[1])
       : (fields.model || firstMatch(normalized, [
-          /客戶維修單號\s*[:：]?\s*(MS\d+|PA\d+(?:槍把)?|TC\d+|SBarco(?:\(含裁刀\))?|RP-?\d+|ZD\d+|DA\d+|TSC\s+ALPHA-40L)/i
+          /客戶維修單號\s*[:：]?\s*(MS\d+|PA\d+(?:槍把)?|TC\d+|SBarco(?:\(含裁刀\))?|RP-?\d+|ZD\d+|DA210(?!\d)|TSC\s+ALPHA-40L)/i
         ]));
     fields.model = repairRows.map((r, index) => {
       const rowModel = normalizeRepairModel(r.model);
-      const hasKnownModel = /(?:Cino\s*A678|MS\d+|PA\d+|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA\d+|TSC|SBarco|Sewoo)/i.test(rowModel);
+      const hasKnownModel = /(?:Cino\s*A678|MS\d+|PA\d+|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA210(?!\d)|TSC|SBarco|Sewoo)/i.test(rowModel);
       const alignedModel = repairModelCandidates[index] || modelFallback;
       return getSheetModel(hasKnownModel ? rowModel : alignedModel);
     }).join("\n");
