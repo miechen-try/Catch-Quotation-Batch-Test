@@ -443,7 +443,7 @@ function extractRepairTableByColumns(layoutPages) {
       const machineTexts = ordered.filter(x => x.x < b1).map(x => x.str).join("").trim();
       const machineCellText = machineTexts.trim();
       const looksLikeSerialOnly = /^(?:UT[A-Z0-9]{7,}|UTA[A-Z0-9]{6,}|TC\d{8,}|\d{12,}|[A-Z0-9]{9,})$/i.test(machineCellText);
-      const looksLikeMachine = !looksLikeSerialOnly && /(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TC\d+|TSC|SBarco|Sewoo|Cino\s*A678|^[A-Z0-9][A-Z0-9_-]{7,})/i.test(machineCellText);
+      const looksLikeMachine = !looksLikeSerialOnly && /(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TC\d+|TSC|SBarco|Sewoo|Cino\s*A678|^[A-Z0-9][A-Z0-9._-]{7,})/i.test(machineCellText);
 
       if (looksLikeMachine) {
         if (current) rowGroups.push(current);
@@ -467,7 +467,9 @@ function extractRepairTableByColumns(layoutPages) {
       if (!machineText) continue;
 
       const model = normalizeRepairModel(machineText);
-      const serialMatch = machineText.match(/(?:^|\s)([A-Z0-9]{9,})(?:\s|$)/i);
+      const serialMatch =
+        machineText.match(/(?:^|\s)(C\d{7,}|UTA[A-Z0-9]{6,}|UT[A-Z0-9]{7,}|TC\d{8,}|\d{12,})(?=\s|$)/i) ||
+        machineText.match(/(?:^|\s)([A-Z0-9]{9,})(?:\s|$)/i);
       const serial = serialMatch ? serialMatch[1] : "";
       if (!model || !serial) continue;
 
