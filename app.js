@@ -213,6 +213,7 @@ function mapContactToWarehouse(value) {
   const contact = String(value || "").trim();
   if (!contact) return "";
   const lower = contact.toLowerCase();
+  if (lower.includes("ru zeng")) return "SOC中倉";
   if (["emily hsu", "emma lin", "benson kuo", "ruru li"].some(name => lower.includes(name))) {
     return "SOC北倉";
   }
@@ -224,8 +225,8 @@ function mapContactToWarehouse(value) {
   return contact;
 }
 
-function buildQuotationFileName() {
-  const f = getEditedFields();
+function buildQuotationFileName(fields = getEditedFields()) {
+  const f = fields || {};
 
   const contact = mapContactToWarehouse(f.contact || "").trim();
   const models = String(f.model || "")
@@ -379,7 +380,7 @@ function normalizeRepairModel(raw) {
   const value = String(raw || "").replace(/\s+/g, " ").trim();
   // ZD230 的機器品號可能是 ZD23042-307G00EZ，型號仍應統一為 ZD230。
   if (/\bZD\s*230/i.test(value)) return "ZD230";
-  const m = value.match(/(Cino\s*A678\s*\(RS232\)|MS\d+|PA\d+(?:槍把)?|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA210(?!\d)|SBarco(?:\(含裁刀\))?|Sewoo|TSC\s+ALPHA-40L)/i);
+  const m = value.match(/(Cino\s*A678\s*\(RS232\)|MS\d+|PA\d+(?:槍把)?|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA\d+|SBarco(?:\(含裁刀\))?|Sewoo|TSC\s+ALPHA-40L)/i);
   return m ? m[1] : value;
 }
 
@@ -443,7 +444,7 @@ function extractRepairTableByColumns(layoutPages) {
       const machineTexts = ordered.filter(x => x.x < b1).map(x => x.str).join("").trim();
       const machineCellText = machineTexts.trim();
       const looksLikeSerialOnly = /^(?:UT[A-Z0-9]{7,}|UTA[A-Z0-9]{6,}|TC\d{8,}|\d{12,}|[A-Z0-9]{9,})$/i.test(machineCellText);
-      const looksLikeMachine = !looksLikeSerialOnly && /(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TC\d+|TSC|SBarco|Sewoo|Cino\s*A678|^[A-Z0-9][A-Z0-9._-]{7,})/i.test(machineCellText);
+      const looksLikeMachine = !looksLikeSerialOnly && /(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA\d+|TC\d+|TSC|SBarco|Sewoo|Cino\s*A678|^[A-Z0-9][A-Z0-9_-]{7,})/i.test(machineCellText);
 
       if (looksLikeMachine) {
         if (current) rowGroups.push(current);
@@ -467,9 +468,7 @@ function extractRepairTableByColumns(layoutPages) {
       if (!machineText) continue;
 
       const model = normalizeRepairModel(machineText);
-      const serialMatch =
-        machineText.match(/(?:^|\s)(C\d{7,}|UTA[A-Z0-9]{6,}|UT[A-Z0-9]{7,}|TC\d{8,}|\d{12,})(?=\s|$)/i) ||
-        machineText.match(/(?:^|\s)([A-Z0-9]{9,})(?:\s|$)/i);
+      const serialMatch = machineText.match(/(?:^|\s)([A-Z0-9]{9,})(?:\s|$)/i);
       const serial = serialMatch ? serialMatch[1] : "";
       if (!model || !serial) continue;
 
@@ -527,7 +526,7 @@ function cleanInspectionReply(value) {
 function extractRepairTableRowsFromText(text) {
   const normalized = normalizeText(text);
   const lines = normalized.split("\n").map(line => line.trim()).filter(Boolean);
-  const startRe = /^\s*\d+\s+(?=(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TC\d{1,4}(?!\d)|TSC|Sewoo|SBarco|Cino\s*A678))/i;
+  const startRe = /^\s*\d+\s+(?=(?:MS\d+|PA\d+|RP-?\d+|ZD\d+|DA\d+|TC\d{1,4}(?!\d)|TSC|Sewoo|SBarco|Cino\s*A678))/i;
   const starts = [];
   lines.forEach((line, index) => { if (startRe.test(line)) starts.push(index); });
   if (!starts.length) return [];
@@ -637,7 +636,7 @@ function parseQuotation(text, layoutPages = null) {
   // 客戶維修單號中的型號優先於設備序號；例如 TC200-RR...，
   // 表格下一行的 TC224320044 是設備序號，不能誤判成 TC224320044 型號。
   const customerRepairModel = normalized.match(
-    /客戶維修單號\s*[:：]?\s*(TC\d+|DA210)\s*-\s*RR[A-Z0-9-]+/i
+    /客戶維修單號\s*[:：]?\s*(TC\d+)\s*-\s*RR[A-Z0-9-]+/i
   );
   if (customerRepairModel) fields.model = getSheetModel(customerRepairModel[1]);
 
@@ -671,7 +670,7 @@ function parseQuotation(text, layoutPages = null) {
       // 若機器品號單獨一行，下一行就是序號，再下一行才是故障內容。
       const firstToken = line.split(/\s+/)[0];
       const looksLikeMachineCode =
-        /^(?:PA\d+|MS\d+|RP-?\d+|ZD\d+|DA210(?!\d)|TSC|Sewoo|SBarco|[A-Z0-9]+(?:-[A-Z0-9]+){2,})/i.test(firstToken);
+        /^(?:PA\d+|MS\d+|RP-?\d+|ZD\d+|DA\d+|TSC|Sewoo|SBarco|[A-Z0-9]+(?:-[A-Z0-9]+){2,})/i.test(firstToken);
 
       if (!looksLikeMachineCode) continue;
 
@@ -927,11 +926,11 @@ function parseQuotation(text, layoutPages = null) {
     const modelFallback = customerRepairModel
       ? getSheetModel(customerRepairModel[1])
       : (fields.model || firstMatch(normalized, [
-          /客戶維修單號\s*[:：]?\s*(MS\d+|PA\d+(?:槍把)?|TC\d+|SBarco(?:\(含裁刀\))?|RP-?\d+|ZD\d+|DA210(?!\d)|TSC\s+ALPHA-40L)/i
+          /客戶維修單號\s*[:：]?\s*(MS\d+|PA\d+(?:槍把)?|TC\d+|SBarco(?:\(含裁刀\))?|RP-?\d+|ZD\d+|DA\d+|TSC\s+ALPHA-40L)/i
         ]));
     fields.model = repairRows.map((r, index) => {
       const rowModel = normalizeRepairModel(r.model);
-      const hasKnownModel = /(?:Cino\s*A678|MS\d+|PA\d+|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA210(?!\d)|TSC|SBarco|Sewoo)/i.test(rowModel);
+      const hasKnownModel = /(?:Cino\s*A678|MS\d+|PA\d+|TC\d{1,4}(?!\d)|RP-?\d+|ZD\d+|DA\d+|TSC|SBarco|Sewoo)/i.test(rowModel);
       const alignedModel = repairModelCandidates[index] || modelFallback;
       return getSheetModel(hasKnownModel ? rowModel : alignedModel);
     }).join("\n");
@@ -1564,6 +1563,7 @@ function renderBatchResults() {
   host.appendChild(table);
   $("batchSummary").textContent = `已判讀 ${state.batchResults.filter(r => r.fields || r.error).length} / ${state.files.length} 張 PDF；共 ${state.batchResults.length} 個檔案，匯出時使用最新修改資料。`;
   $("exportCsvBtn").disabled = !state.batchResults.some(r => r.fields);
+  if ($("downloadRenamedPdfBtn")) $("downloadRenamedPdfBtn").disabled = state.files.length === 0 || state.batchResults.length !== state.files.length || state.batchResults.some(r => r.pending);
   renderFileList();
 }
 
@@ -1585,6 +1585,77 @@ function exportBatchCsv() {
   a.download = `Catch-Quotation_批次匯出_${formatUploadDate().replace(/\//g, "")}.csv`;
   document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
   showToast(`CSV 已匯出，共 ${rows.length} 列`);
+}
+
+function sanitizeZipPdfName(name) {
+  const safe = String(name || "")
+    .replace(/[\\/:*?"<>|\x00-\x1F]/g, "_")
+    .replace(/[. ]+$/g, "")
+    .trim();
+  return (safe || "未命名報價單") + (/\.pdf$/i.test(safe) ? "" : ".pdf");
+}
+
+function makeUniqueZipName(name, usedNames) {
+  const clean = sanitizeZipPdfName(name);
+  const dot = clean.toLowerCase().lastIndexOf(".pdf");
+  const base = dot >= 0 ? clean.slice(0, dot) : clean;
+  let candidate = `${base}.pdf`;
+  let suffix = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${base} (${suffix}).pdf`;
+    suffix++;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function formatZipDate(date = new Date()) {
+  const year = date.getFullYear();
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  // 依使用者指定格式 YYYYDDMM。例：2026/12/29 → 20262912。
+  return `${year}${day}${month}`;
+}
+
+async function downloadRenamedPdfs() {
+  // 匯出前先把目前畫面上的手動修改同步回批次結果。
+  saveCurrentEdits();
+  if (!state.files.length) {
+    showToast("請先上傳 PDF 報價單");
+    return;
+  }
+  if (!window.JSZip) {
+    showToast("ZIP 元件載入失敗，請重新整理頁面後再試");
+    return;
+  }
+
+  const zip = new window.JSZip();
+  const usedNames = new Set();
+  let renamedCount = 0;
+  let originalNameCount = 0;
+
+  state.files.forEach((file, index) => {
+    const result = getBatchResultForIndex(index);
+    const generatedName = result?.fields ? buildQuotationFileName(result.fields) : "";
+    const desiredName = generatedName || file.name;
+    if (generatedName) renamedCount++;
+    else originalNameCount++;
+    const finalName = makeUniqueZipName(desiredName, usedNames);
+    zip.file(finalName, file);
+  });
+
+  const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${formatZipDate()}_修改檔名.zip`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+  const detail = originalNameCount ? `；${originalNameCount} 張判讀失敗或檔名資料不足，保留原檔名` : "";
+  showToast(`已打包 ${state.files.length} 張 PDF（${renamedCount} 張依判讀更名）${detail}`);
 }
 
 async function processBatchFiles() {
@@ -1701,6 +1772,7 @@ function clearTransientData({ updateUi = false, silent = false } = {}) {
   if ($("fileListCount")) $("fileListCount").textContent = "(0 張)";
   if ($("fileListSummary")) $("fileListSummary").textContent = "等待判讀";
   if ($("exportCsvBtn")) $("exportCsvBtn").disabled = true;
+  if ($("downloadRenamedPdfBtn")) $("downloadRenamedPdfBtn").disabled = true;
   if ($("batchResults")) $("batchResults").innerHTML = "";
   if ($("batchSummary")) $("batchSummary").textContent = "";
   $("viewerEmpty")?.classList.remove("hidden");
@@ -1762,6 +1834,7 @@ $("dropZone").addEventListener("drop", event => {
 });
 
 $("exportCsvBtn")?.addEventListener("click", exportBatchCsv);
+$("downloadRenamedPdfBtn")?.addEventListener("click", downloadRenamedPdfs);
 $("copyResultBtn")?.addEventListener("click", copyResult);
 $("copyFileNameBtn").addEventListener("click", copyQuotationFileName);
 $("clearBtn").addEventListener("click", clearAll);
